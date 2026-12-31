@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "即使该 commit 已有 Release 也重新编译"
+        description: "即使记录的上游 commit 一致也重新编译"
         required: false
         type: boolean
         default: false
@@ -28,7 +28,11 @@ jobs:
       short_sha: ${{ steps.check.outputs.short_sha }}
       date: ${{ steps.check.outputs.date }}
       tag: ${{ steps.check.outputs.tag }}
+      branch: ${{ steps.check.outputs.branch }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Check upstream master commit
         id: check
         env:
@@ -41,25 +45,31 @@ jobs:
           SHORT_SHA=${SHA::12}
           DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
           TAG="zwrt-${DATE}-${SHORT_SHA}"
+          BRANCH=$(gh repo view "${GITHUB_REPOSITORY}" --json defaultBranchRef --jq .defaultBranchRef.name)
+
+          if [ -f last-build-commit.txt ]; then
+            LAST_SHA=$(tr -d '[:space:]' < last-build-commit.txt)
+          else
+            LAST_SHA=""
+          fi
 
           echo "sha=${SHA}" >> "${GITHUB_OUTPUT}"
           echo "short_sha=${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
           echo "date=${DATE}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "branch=${BRANCH}" >> "${GITHUB_OUTPUT}"
+          echo "Recorded last successfully built commit: ${LAST_SHA:-<empty>}"
+          echo "Latest fxfall/ZWRT master commit: ${SHA}"
 
           if [ "${FORCE}" = "true" ]; then
             echo "Manual forced build requested."
             should_build=true
+          elif [ "${LAST_SHA}" = "${SHA}" ]; then
+            echo "Latest upstream commit matches the recorded commit; skipping build."
+            should_build=false
           else
-            EXISTING=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 1000 \
-              --json tagName --jq '.[].tagName' | grep -E -- "-${SHORT_SHA}$" || true)
-            if [ -n "${EXISTING}" ]; then
-              echo "Release already exists for ${SHORT_SHA}: ${EXISTING}"
-              should_build=false
-            else
-              echo "No release found for ${SHORT_SHA}; build required."
-              should_build=true
-            fi
+            echo "Upstream commit changed; build required."
+            should_build=true
           fi
           echo "should_build=${should_build}" >> "${GITHUB_OUTPUT}"
 
@@ -80,6 +90,9 @@ jobs:
       CCACHE_MAXSIZE: 2G
       CCACHE_DIR: ${{ github.workspace }}/zwrt/.ccache
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
@@ -117,6 +130,20 @@ jobs:
           test "$(git rev-parse HEAD)" = "${ZWRT_SHA}"
           echo "Building fxfall/ZWRT@${ZWRT_SHA}"
 
+      - name: Apply mt7996 compatibility patch if needed
+        working-directory: zwrt
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/patches/pr807-mt76-mt7996-backports-6.18.patch"
+          if git apply --check "$PATCH"; then
+            git apply "$PATCH"
+            echo "Applied temporary mt7996/mac80211 6.18.67 compatibility patch (upstream PR #807)."
+          elif git apply --reverse --check "$PATCH" 2>/dev/null; then
+            echo "Compatibility patch is already present upstream; skipping."
+          else
+            echo "::warning::Temporary mt7996 compatibility patch no longer applies; building upstream code as-is."
+          fi
+
       - name: Restore ccache and dl cache
         uses: actions/cache@v4
         with:
@@ -152,10 +179,17 @@ jobs:
           CONFIG_TARGET_PER_DEVICE_ROOTFS=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
+          # CONFIG_PACKAGE_firewall is not set
+          CONFIG_PACKAGE_firewall4=y
           CONFIG_PACKAGE_luci-app-fwupdate=y
           CONFIG_PACKAGE_luci-app-zte-sqm=y
           EOF
           make defconfig
+          grep -q '^CONFIG_PACKAGE_firewall4=y$' .config
+          if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
+            echo "Legacy iptables firewall is still enabled; refusing to build."
+            exit 1
+          fi
           COUNT=$(grep -c "^CONFIG_TARGET_DEVICE_zte_${SUBTARGET}_DEVICE_.*=y$" .config)
           echo "Selected ${COUNT} profiles for ${SUBTARGET}:"
           grep "^CONFIG_TARGET_DEVICE_zte_${SUBTARGET}_DEVICE_.*=y$" .config
@@ -210,6 +244,11 @@ jobs:
     if: needs.check.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.branch }}
+
       - name: Download firmware artifacts
         uses: actions/download-artifact@v4
         with:
@@ -235,7 +274,42 @@ jobs:
             - Source: `fxfall/ZWRT@master` (`${{ needs.check.outputs.sha }}`)
             - Build date: ${{ needs.check.outputs.date }} (Asia/Shanghai)
             - Profiles: all supported ZX279133 and ZX279132 devices, including nowifi variants
+            - Optional build compatibility: includes temporary PR #807 mt7996/mac80211 6.18.67 fix when still needed
             - Contents: per-device firmware images, initramfs images, manifests, profiles.json, metadata and SHA256SUMS
           files: release/*
           fail_on_unmatched_files: true
           generate_release_notes: false
+
+      - name: Record last successfully built commit
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          BRANCH: ${{ needs.check.outputs.branch }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin "${BRANCH}"
+          git checkout -B "${BRANCH}" "origin/${BRANCH}"
+          printf '%s\n' "${SHA}" > last-build-commit.txt
+          if git diff --quiet -- last-build-commit.txt; then
+            echo "last-build-commit.txt already records ${SHA}."
+            exit 0
+          fi
+          git add last-build-commit.txt
+          git commit -m "ci: record last built ZWRT commit ${SHA::12}"
+          for attempt in 1 2 3; do
+            git fetch origin "${BRANCH}"
+            if ! git rebase "origin/${BRANCH}"; then
+              git rebase --abort || true
+              echo "Rebase failed (attempt ${attempt}); retrying..."
+              sleep 5
+              continue
+            fi
+            if git push origin "HEAD:${BRANCH}"; then
+              echo "Recorded ${SHA} in last-build-commit.txt."
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}); retrying..."
+            sleep 5
+          done
+          exit 1
