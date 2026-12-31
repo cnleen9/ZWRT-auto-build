@@ -85,7 +85,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
             /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /usr/local/lib/node_modules /opt/az /usr/share/swift \
-            /usr/lib/jvm /usr/share/gradle /usr/lib/llvm-* \
+            /usr/lib/jvm /usr/share/gradle \
             /usr/local/share/powershell || true
           sudo apt-get clean
           df -h
