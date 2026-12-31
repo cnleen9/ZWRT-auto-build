@@ -9,8 +9,9 @@
   - 两者一致：跳过编译。
   - 两者不一致：拉取最新 commit 并编译；全部子目标编译并发布 Release 成功后，自动把新的 commit id 写回 `last-build-commit.txt` 并提交到仓库。
 - 编译范围：
-  - `zx279133` 子目标下全部设备（含 `-nowifi` 变体）
-  - `zx279132` 子目标下全部设备（含 `-nowifi` 变体）
+  - `zte/zx279133` 子目标下全部设备（含 `-nowifi` 变体）
+  - `zte/zx279132` 子目标下全部设备（含 `-nowifi` 变体）
+  - `zx279128/generic` 子目标下全部设备（ZX279128S / ZXHN Z500）
 - 每个子目标使用 `CONFIG_TARGET_MULTI_PROFILE=y` + `CONFIG_TARGET_ALL_PROFILES=y`，并根据每个设备自己的软件包集合生成独立的 rootfs，避免不同型号的固件混入其他型号的插件。
 - 配置固定使用 `firewall4`（nftables），避免全型号集合同时选中旧版 `firewall`（iptables）导致依赖冲突。
 - 编译前会检查仓库内的 `patches/pr807-mt76-mt7996-backports-6.18.patch`：上游还未合并对应修复时自动应用以解决 mt7996 与 mac80211 6.18.67 的编译兼容问题，上游已包含该修复时自动跳过。
@@ -31,4 +32,4 @@
 - Release 标签格式：`zwrt-<日期>-<12位commit>`，例如 `zwrt-20261231-c30d78536dc1`。
 ## 修改编译内容
 
-如需增减内置软件包，编辑 `.github/workflows/build-all.yml` 中 `Generate all-profiles config` 步骤里的 `.config` 片段即可。上游新增子目标时，在 `build` 任务的 `matrix.subtarget` 中追加对应子目标名称。
+如需增减内置软件包，编辑 `.github/workflows/build-all.yml` 中 `Generate all-profiles config` 步骤里的 `.config` 片段即可。上游新增目标或子目标时，在 `build` 任务的 `matrix.include` 中追加对应 `target`、`subtarget` 和 `slug`。

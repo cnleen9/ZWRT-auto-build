@@ -79,9 +79,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        subtarget:
-          - zx279133
-          - zx279132
+        include:
+          - target: zte
+            subtarget: zx279133
+            slug: zx279133
+          - target: zte
+            subtarget: zx279132
+            slug: zx279132
+          - target: zx279128
+            subtarget: generic
+            slug: zx279128s
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -150,9 +157,9 @@ jobs:
           path: |
             zwrt/.ccache
             zwrt/dl
-          key: zwrt-${{ matrix.subtarget }}-ccache-${{ github.run_id }}
+          key: zwrt-${{ matrix.slug }}-ccache-${{ github.run_id }}
           restore-keys: |
-            zwrt-${{ matrix.subtarget }}-ccache-
+            zwrt-${{ matrix.slug }}-ccache-
 
       - name: Update and install feeds
         working-directory: zwrt
@@ -168,12 +175,14 @@ jobs:
       - name: Generate all-profiles config
         working-directory: zwrt
         env:
+          TARGET: ${{ matrix.target }}
           SUBTARGET: ${{ matrix.subtarget }}
+          SLUG: ${{ matrix.slug }}
         run: |
           set -euo pipefail
           cat > .config <<EOF
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_${SUBTARGET}=y
+          CONFIG_TARGET_${TARGET}=y
+          CONFIG_TARGET_${TARGET}_${SUBTARGET}=y
           CONFIG_TARGET_MULTI_PROFILE=y
           CONFIG_TARGET_ALL_PROFILES=y
           CONFIG_TARGET_PER_DEVICE_ROOTFS=y
@@ -182,17 +191,20 @@ jobs:
           # CONFIG_PACKAGE_firewall is not set
           CONFIG_PACKAGE_firewall4=y
           CONFIG_PACKAGE_luci-app-fwupdate=y
-          CONFIG_PACKAGE_luci-app-zte-sqm=y
           EOF
+          if [ "${TARGET}" = "zte" ]; then
+            echo "CONFIG_PACKAGE_luci-app-zte-sqm=y" >> .config
+          fi
           make defconfig
           grep -q '^CONFIG_PACKAGE_firewall4=y$' .config
           if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
             echo "Legacy iptables firewall is still enabled; refusing to build."
             exit 1
           fi
-          COUNT=$(grep -c "^CONFIG_TARGET_DEVICE_zte_${SUBTARGET}_DEVICE_.*=y$" .config)
-          echo "Selected ${COUNT} profiles for ${SUBTARGET}:"
-          grep "^CONFIG_TARGET_DEVICE_zte_${SUBTARGET}_DEVICE_.*=y$" .config
+          PROFILE_PATTERN="^CONFIG_TARGET_DEVICE_${TARGET}_${SUBTARGET}_DEVICE_.*=y$"
+          COUNT=$(grep -c "${PROFILE_PATTERN}" .config || true)
+          echo "Selected ${COUNT} profiles for ${TARGET}/${SUBTARGET} (${SLUG}):"
+          grep "${PROFILE_PATTERN}" .config || true
           test "${COUNT}" -gt 0
 
       - name: Download sources
@@ -216,25 +228,27 @@ jobs:
 
       - name: Collect release files
         env:
+          TARGET: ${{ matrix.target }}
           SUBTARGET: ${{ matrix.subtarget }}
+          SLUG: ${{ matrix.slug }}
         run: |
           set -euo pipefail
-          SRC="zwrt/bin/targets/zte/${SUBTARGET}"
+          SRC="zwrt/bin/targets/${TARGET}/${SUBTARGET}"
           test -d "${SRC}"
           mkdir -p release
           find "${SRC}" -maxdepth 1 -type f -exec cp -v {} release/ \;
           for f in config.buildinfo feeds.buildinfo profiles.json sha256sums version.buildinfo; do
             if [ -f "release/${f}" ]; then
-              mv "release/${f}" "release/${SUBTARGET}-${f}"
+              mv "release/${f}" "release/${SLUG}-${f}"
             fi
           done
-          echo "Collected $(find release -maxdepth 1 -type f | wc -l) files for ${SUBTARGET}"
+          echo "Collected $(find release -maxdepth 1 -type f | wc -l) files for ${SLUG}"
           ls -lh release
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zwrt-${{ matrix.subtarget }}
+          name: zwrt-${{ matrix.slug }}
           path: release/*
           retention-days: 1
           compression-level: 0
@@ -273,7 +287,7 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@master` (`${{ needs.check.outputs.sha }}`)
             - Build date: ${{ needs.check.outputs.date }} (Asia/Shanghai)
-            - Profiles: all supported ZX279133 and ZX279132 devices, including nowifi variants
+            - Profiles: all supported ZX279133, ZX279132, and ZX279128S (ZXHN Z500) devices
             - Optional build compatibility: includes temporary PR #807 mt7996/mac80211 6.18.67 fix when still needed
             - Contents: per-device firmware images, initramfs images, manifests, profiles.json, metadata and SHA256SUMS
           files: release/*
