@@ -1,0 +1,241 @@
+name: Build ZWRT Firmware
+
+on:
+  schedule:
+    # 08:00 Asia/Shanghai = 00:00 UTC
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "即使该 commit 已有 Release 也重新编译"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zwrt-auto-build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      sha: ${{ steps.check.outputs.sha }}
+      short_sha: ${{ steps.check.outputs.short_sha }}
+      date: ${{ steps.check.outputs.date }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Check upstream master commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
+        run: |
+          set -euo pipefail
+          SHA=$(gh api repos/fxfall/ZWRT/commits/master --jq .sha)
+          SHORT_SHA=${SHA::12}
+          DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
+          TAG="zwrt-${DATE}-${SHORT_SHA}"
+
+          echo "sha=${SHA}" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "date=${DATE}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+          if [ "${FORCE}" = "true" ]; then
+            echo "Manual forced build requested."
+            should_build=true
+          else
+            EXISTING=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 1000 \
+              --json tagName --jq '.[].tagName' | grep -E -- "-${SHORT_SHA}$" || true)
+            if [ -n "${EXISTING}" ]; then
+              echo "Release already exists for ${SHORT_SHA}: ${EXISTING}"
+              should_build=false
+            else
+              echo "No release found for ${SHORT_SHA}; build required."
+              should_build=true
+            fi
+          fi
+          echo "should_build=${should_build}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        subtarget:
+          - zx279133
+          - zx279132
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      CCACHE_MAXSIZE: 2G
+      CCACHE_DIR: ${{ github.workspace }}/zwrt/.ccache
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/node_modules /opt/az /usr/share/swift \
+            /usr/lib/jvm /usr/share/gradle /usr/lib/llvm-* \
+            /usr/local/share/powershell || true
+          sudo apt-get clean
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+
+      - name: Clone ZWRT at upstream commit
+        env:
+          ZWRT_SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git init zwrt
+          cd zwrt
+          git remote add origin https://github.com/fxfall/ZWRT.git
+          git fetch --depth=1 origin "${ZWRT_SHA}"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${ZWRT_SHA}"
+          echo "Building fxfall/ZWRT@${ZWRT_SHA}"
+
+      - name: Restore ccache and dl cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/dl
+          key: zwrt-${{ matrix.subtarget }}-ccache-${{ github.run_id }}
+          restore-keys: |
+            zwrt-${{ matrix.subtarget }}-ccache-
+
+      - name: Update and install feeds
+        working-directory: zwrt
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            ./scripts/feeds update -a && break
+            echo "feeds update failed (attempt ${attempt}), retrying..."
+            sleep 10
+          done
+          ./scripts/feeds install -a
+
+      - name: Generate all-profiles config
+        working-directory: zwrt
+        env:
+          SUBTARGET: ${{ matrix.subtarget }}
+        run: |
+          set -euo pipefail
+          cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_${SUBTARGET}=y
+          CONFIG_TARGET_MULTI_PROFILE=y
+          CONFIG_TARGET_ALL_PROFILES=y
+          CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          CONFIG_PACKAGE_luci-app-fwupdate=y
+          CONFIG_PACKAGE_luci-app-zte-sqm=y
+          EOF
+          make defconfig
+          COUNT=$(grep -c "^CONFIG_TARGET_DEVICE_zte_${SUBTARGET}_DEVICE_.*=y$" .config)
+          echo "Selected ${COUNT} profiles for ${SUBTARGET}:"
+          grep "^CONFIG_TARGET_DEVICE_zte_${SUBTARGET}_DEVICE_.*=y$" .config
+          test "${COUNT}" -gt 0
+
+      - name: Download sources
+        working-directory: zwrt
+        run: |
+          if ! make download -j"$(nproc)"; then
+            make download -j1 V=s
+          fi
+          find dl -size -1024c -exec rm -f {} \; || true
+
+      - name: Build firmware
+        working-directory: zwrt
+        run: |
+          set -euo pipefail
+          CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          if ! make -j"$(nproc)"; then
+            echo "Parallel build failed; retrying with -j1 V=s"
+            make -j1 V=s
+          fi
+          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+
+      - name: Collect release files
+        env:
+          SUBTARGET: ${{ matrix.subtarget }}
+        run: |
+          set -euo pipefail
+          SRC="zwrt/bin/targets/zte/${SUBTARGET}"
+          test -d "${SRC}"
+          mkdir -p release
+          find "${SRC}" -maxdepth 1 -type f -exec cp -v {} release/ \;
+          for f in config.buildinfo feeds.buildinfo profiles.json sha256sums version.buildinfo; do
+            if [ -f "release/${f}" ]; then
+              mv "release/${f}" "release/${SUBTARGET}-${f}"
+            fi
+          done
+          echo "Collected $(find release -maxdepth 1 -type f | wc -l) files for ${SUBTARGET}"
+          ls -lh release | head -60
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ matrix.subtarget }}
+          path: release/*
+          retention-days: 1
+          compression-level: 0
+
+  release:
+    needs: [check, build]
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: zwrt-*
+
+      - name: Assemble release files
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find dist -type f -exec cp -v {} release/ \;
+          cd release
+          test "$(find . -maxdepth 1 -type f | wc -l)" -gt 0
+          sha256sum * > SHA256SUMS
+          ls -lh | head -80
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: "ZWRT ${{ needs.check.outputs.date }} (${{ needs.check.outputs.short_sha }})"
+          body: |
+            - Source: `fxfall/ZWRT@master` (`${{ needs.check.outputs.sha }}`)
+            - Build date: ${{ needs.check.outputs.date }} (Asia/Shanghai)
+            - Profiles: all supported ZX279133 and ZX279132 devices, including nowifi variants
+            - Contents: per-device firmware images, initramfs images, manifests, profiles.json, metadata and SHA256SUMS
+          files: release/*
+          fail_on_unmatched_files: true
+          generate_release_notes: false
