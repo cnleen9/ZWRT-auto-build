@@ -81,6 +81,7 @@ jobs:
       matrix:
         subtarget:
           - zx279133
+          - zx279132
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -272,7 +273,7 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@master` (`${{ needs.check.outputs.sha }}`)
             - Build date: ${{ needs.check.outputs.date }} (Asia/Shanghai)
-            - Profiles: all supported ZX279133 devices, including nowifi variants
+            - Profiles: all supported ZX279133 and ZX279132 devices, including nowifi variants
             - Optional build compatibility: includes temporary PR #807 mt7996/mac80211 6.18.67 fix when still needed
             - Contents: per-device firmware images, initramfs images, manifests, profiles.json, metadata and SHA256SUMS
           files: release/*

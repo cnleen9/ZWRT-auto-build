@@ -1,6 +1,6 @@
 # ZWRT-auto-build
 
-自动跟踪 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) 的 `master` 分支，编译全部 ZX279133 平台型号固件并发布到 GitHub Releases。
+自动跟踪 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) 的 `master` 分支，编译全部 ZTE 平台型号固件并发布到 GitHub Releases。
 
 ## 工作方式
 
@@ -10,6 +10,7 @@
   - 两者不一致：拉取最新 commit 并编译；全部子目标编译并发布 Release 成功后，自动把新的 commit id 写回 `last-build-commit.txt` 并提交到仓库。
 - 编译范围：
   - `zx279133` 子目标下全部设备（含 `-nowifi` 变体）
+  - `zx279132` 子目标下全部设备（含 `-nowifi` 变体）
 - 每个子目标使用 `CONFIG_TARGET_MULTI_PROFILE=y` + `CONFIG_TARGET_ALL_PROFILES=y`，并根据每个设备自己的软件包集合生成独立的 rootfs，避免不同型号的固件混入其他型号的插件。
 - 配置固定使用 `firewall4`（nftables），避免全型号集合同时选中旧版 `firewall`（iptables）导致依赖冲突。
 - 编译前会检查仓库内的 `patches/pr807-mt76-mt7996-backports-6.18.patch`：上游还未合并对应修复时自动应用以解决 mt7996 与 mac80211 6.18.67 的编译兼容问题，上游已包含该修复时自动跳过。
