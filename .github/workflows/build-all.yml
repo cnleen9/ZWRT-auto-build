@@ -81,7 +81,6 @@ jobs:
       matrix:
         subtarget:
           - zx279133
-          - zx279132
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -229,7 +228,7 @@ jobs:
             fi
           done
           echo "Collected $(find release -maxdepth 1 -type f | wc -l) files for ${SUBTARGET}"
-          ls -lh release | head -60
+          ls -lh release
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
@@ -263,7 +262,7 @@ jobs:
           cd release
           test "$(find . -maxdepth 1 -type f | wc -l)" -gt 0
           sha256sum * > SHA256SUMS
-          ls -lh | head -80
+          ls -lh
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -273,7 +272,7 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@master` (`${{ needs.check.outputs.sha }}`)
             - Build date: ${{ needs.check.outputs.date }} (Asia/Shanghai)
-            - Profiles: all supported ZX279133 and ZX279132 devices, including nowifi variants
+            - Profiles: all supported ZX279133 devices, including nowifi variants
             - Optional build compatibility: includes temporary PR #807 mt7996/mac80211 6.18.67 fix when still needed
             - Contents: per-device firmware images, initramfs images, manifests, profiles.json, metadata and SHA256SUMS
           files: release/*
