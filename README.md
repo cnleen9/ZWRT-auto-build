@@ -5,7 +5,7 @@
 ## 工作方式
 
 - 仓库根目录的 `last-build-commit.txt` 记录上一次成功编译并发布 Release 的 `fxfall/ZWRT` commit id。
-- 每天北京时间 **08:00**（UTC 00:00）运行一次，先读取 `last-build-commit.txt`，再查询 `fxfall/ZWRT` 的 `master` 最新 commit：
+- 每天北京时间 **08:00**（UTC 00:00）运行一次，并增加 **08:30** 的兜底定时以防整点任务被 GitHub 丢弃；先读取 `last-build-commit.txt`，再查询 `fxfall/ZWRT` 的 `master` 最新 commit：
   - 两者一致：跳过编译。
   - 两者不一致：拉取最新 commit 并编译；全部子目标编译并发布 Release 成功后，自动把新的 commit id 写回 `last-build-commit.txt` 并提交到仓库。
 - 编译范围：
