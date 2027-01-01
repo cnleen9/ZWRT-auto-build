@@ -153,6 +153,22 @@ jobs:
             echo "::warning::Temporary mt7996 compatibility patch no longer applies; building upstream code as-is."
           fi
 
+      - name: Apply zx279128 WED header compatibility patch
+        if: matrix.target == 'zx279128'
+        working-directory: zwrt
+        run: |
+          set -euo pipefail
+          DST=target/linux/zx279128/patches-7.3/282-net-mediatek-wed-generic-provider-caps.patch
+          SRC=target/linux/zte/patches-7.3/282-net-mediatek-wed-generic-provider-caps.patch
+          if [ -f "$DST" ]; then
+            echo "zx279128 already carries the WED generic provider capability patch."
+          elif [ -f "$SRC" ]; then
+            cp "$SRC" "$DST"
+            echo "Copied upstream zte WED generic provider capability patch into zx279128 patches."
+          else
+            echo "::warning::Upstream WED provider patch is missing; zx279128 may fail mt76 WED symbol checks."
+          fi
+
       - name: Restore ccache and dl cache
         uses: actions/cache@v4
         with:
