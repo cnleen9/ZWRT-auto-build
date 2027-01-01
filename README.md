@@ -1,36 +1,43 @@
 # ZWRT-auto-build
 
-自动跟踪 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) 的 `master` 分支，编译全部 ZTE 平台型号固件并发布到 GitHub Releases。
+自动跟踪 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) 的 `master` 分支，按目标分别编译并发布 ZTE 平台固件到 GitHub Releases。
 
 ## 工作方式
 
-- 仓库根目录的 `last-build-commit.txt` 记录上一次成功编译并发布 Release 的 `fxfall/ZWRT` commit id。
-- 每天北京时间 **08:00**（UTC 00:00）运行一次，并增加 **08:30** 的兜底定时以防整点任务被 GitHub 丢弃；先读取 `last-build-commit.txt`，再查询 `fxfall/ZWRT` 的 `master` 最新 commit：
+仓库按目标拆成 3 个独立的 GitHub Actions 工作流，共用同一个可复用工作流 `.github/workflows/build-target.yml`：
+
+| 工作流 | 目标 | 状态文件 | Release 标签 |
+| --- | --- | --- | --- |
+| `Build ZWRT Firmware (zx279133)` | `zte/zx279133`（全部设备，含 `-nowifi` 变体） | `last-build-commit/zx279133.txt` | `zwrt-zx279133-<日期>-<12位commit>` |
+| `Build ZWRT Firmware (zx279132)` | `zte/zx279132`（全部设备，含 `-nowifi` 变体） | `last-build-commit/zx279132.txt` | `zwrt-zx279132-<日期>-<12位commit>` |
+| `Build ZWRT Firmware (zx279128s)` | `zx279128/generic`（ZXHN Z500） | `last-build-commit/zx279128s.txt` | `zwrt-zx279128s-<日期>-<12位commit>` |
+
+每个工作流独立运行、独立记录状态、独立发布 Release：某个目标编译失败不会影响另外两个目标，也可以单独重跑失败的目标。
+
+- 每天北京时间 **08:00**（UTC 00:00）运行，并增加 **08:30** 兜底定时以防整点任务被 GitHub 丢弃；同一个工作流内部的两次触发通过 concurrency 串行执行，先成功的运行会更新状态文件，后一次触发检查到记录一致就自动跳过。
+- 每次运行先读取对应目标的 `last-build-commit/<slug>.txt`，再查询 `fxfall/ZWRT` 的 `master` 最新 commit：
   - 两者一致：跳过编译。
-  - 两者不一致：拉取最新 commit 并编译；全部子目标编译并发布 Release 成功后，自动把新的 commit id 写回 `last-build-commit.txt` 并提交到仓库。
-- 编译范围：
-  - `zte/zx279133` 子目标下全部设备（含 `-nowifi` 变体）
-  - `zte/zx279132` 子目标下全部设备（含 `-nowifi` 变体）
-  - `zx279128/generic` 子目标下全部设备（ZX279128S / ZXHN Z500）
-- 每个子目标使用 `CONFIG_TARGET_MULTI_PROFILE=y` + `CONFIG_TARGET_ALL_PROFILES=y`，并根据每个设备自己的软件包集合生成独立的 rootfs，避免不同型号的固件混入其他型号的插件。
+  - 两者不一致：拉取最新 commit 并编译；该目标编译并发布 Release 成功后，只把该目标的 commit id 写回自己的状态文件并提交。
+- 每个目标使用 `CONFIG_TARGET_MULTI_PROFILE=y` + `CONFIG_TARGET_ALL_PROFILES=y`，并根据每个设备自己的软件包集合生成独立的 rootfs，避免不同型号的固件混入其他型号的插件。
 - 配置固定使用 `firewall4`（nftables），避免全型号集合同时选中旧版 `firewall`（iptables）导致依赖冲突。
 - 编译前会检查仓库内的 `patches/pr807-mt76-mt7996-backports-6.18.patch`：上游还未合并对应修复时自动应用以解决 mt7996 与 mac80211 6.18.67 的编译兼容问题，上游已包含该修复时自动跳过。
 - `zx279128` 编译前会将上游 `zte` 目标已有的 `282-net-mediatek-wed-generic-provider-caps.patch` 复制到 `zx279128` 的 patches 目录：mt76 的 Direct-WFDMA 改动需要新版 WED 头文件声明，上游尚未给 `zx279128` 携带该补丁时自动补齐，已有则跳过。
-- 编译成功后在同一个 Release 中上传全部固件、initramfs、manifest、`profiles.json` 以及校验文件 `SHA256SUMS`。只有 Release 发布成功后才会更新 `last-build-commit.txt`。
-- 编译失败或 Release 发布失败时不会更新 `last-build-commit.txt`，下一次定时任务会重新尝试。
+- 编译成功后发布该目标独立的 Release，包含固件、initramfs、manifest、`profiles.json` 以及校验文件 `SHA256SUMS`。只有该目标的 Release 发布成功后才会更新它自己的状态文件；失败时不会更新，下一次运行会重试。
+
+> 旧的全局 `last-build-commit.txt` 已废弃，迁移为按目标拆分的 `last-build-commit/<slug>.txt`。
 
 ## 手动触发
 
-在 Actions 页面选择 `Build ZWRT Firmware` → `Run workflow`。
+在 Actions 页面选择对应目标的工作流（`zx279133` / `zx279132` / `zx279128s`）→ `Run workflow`。
 
-- 默认行为与定时任务一致：如果最新上游 commit 已经记录在 `last-build-commit.txt` 中则跳过。
-- 勾选 `force` 可强制重新编译当前最新 commit 并更新对应 Release。
+- 默认行为与定时任务一致：如果最新上游 commit 已经记录在该目标的状态文件中则跳过。
+- 勾选 `force` 可强制重新编译该目标当前最新 commit 并更新对应 Release。
 
 ## 缓存与权限
 
-- 使用 `actions/cache` 缓存 `zwrt/.ccache` 与 `zwrt/dl`，按子目标分别保存，后续增量编译更快。
-- 只需要仓库自带的 `GITHUB_TOKEN`，不需要额外配置 Secrets；工作流已声明 `contents: write` 权限用于创建 Release 和更新 `last-build-commit.txt`。
-- Release 标签格式：`zwrt-<日期>-<12位commit>`，例如 `zwrt-20261231-c30d78536dc1`。
+- 使用 `actions/cache` 缓存 `zwrt/.ccache` 与 `zwrt/dl`，按目标 `slug` 分别保存，后续增量编译更快。
+- 只需要仓库自带的 `GITHUB_TOKEN`，不需要额外配置 Secrets；工作流已声明 `contents: write` 权限用于创建 Release 和更新状态文件。
+
 ## 修改编译内容
 
-如需增减内置软件包，编辑 `.github/workflows/build-all.yml` 中 `Generate all-profiles config` 步骤里的 `.config` 片段即可。上游新增目标或子目标时，在 `build` 任务的 `matrix.include` 中追加对应 `target`、`subtarget` 和 `slug`。
+如需增减内置软件包，编辑 `.github/workflows/build-target.yml` 中 `Generate all-profiles config` 步骤里的 `.config` 片段即可。上游新增目标时，在 `.github/workflows/` 下新增对应的目标工作流并传入 `target`、`subtarget`、`slug`，同时在 `last-build-commit/` 下创建对应状态文件。

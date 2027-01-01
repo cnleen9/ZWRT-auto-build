@@ -1,0 +1,31 @@
+name: Build ZWRT Firmware (zx279132)
+
+on:
+  schedule:
+    # 08:00 Asia/Shanghai = 00:00 UTC
+    - cron: "0 0 * * *"
+    # 08:30 Asia/Shanghai fallback in case GitHub drops/delays the top-of-hour schedule
+    - cron: "30 0 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "即使记录的上游 commit 一致也重新编译"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zwrt-auto-build-zx279132
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-target.yml
+    with:
+      target: zte
+      subtarget: zx279132
+      slug: zx279132
+      force: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}

@@ -1,25 +1,28 @@
-name: Build ZWRT Firmware
+name: Build ZWRT Target (reusable)
 
 on:
-  schedule:
-    # 08:00 Asia/Shanghai = 00:00 UTC
-    - cron: "0 0 * * *"
-    # 08:30 Asia/Shanghai fallback in case GitHub drops/delays the top-of-hour schedule
-    - cron: "30 0 * * *"
-  workflow_dispatch:
+  workflow_call:
     inputs:
+      target:
+        description: "OpenWrt target"
+        required: true
+        type: string
+      subtarget:
+        description: "OpenWrt subtarget"
+        required: true
+        type: string
+      slug:
+        description: "Short target name used for artifact, release tag and state file"
+        required: true
+        type: string
       force:
-        description: "即使记录的上游 commit 一致也重新编译"
+        description: "Build even when the recorded commit matches upstream"
         required: false
         type: boolean
         default: false
 
 permissions:
   contents: write
-
-concurrency:
-  group: zwrt-auto-build
-  cancel-in-progress: false
 
 jobs:
   check:
@@ -40,17 +43,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
+          SLUG: ${{ inputs.slug }}
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           SHA=$(gh api repos/fxfall/ZWRT/commits/master --jq .sha)
           SHORT_SHA=${SHA::12}
           DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
-          TAG="zwrt-${DATE}-${SHORT_SHA}"
+          TAG="zwrt-${SLUG}-${DATE}-${SHORT_SHA}"
           BRANCH=$(gh repo view "${GITHUB_REPOSITORY}" --json defaultBranchRef --jq .defaultBranchRef.name)
+          STATE_FILE="last-build-commit/${SLUG}.txt"
 
-          if [ -f last-build-commit.txt ]; then
-            LAST_SHA=$(tr -d '[:space:]' < last-build-commit.txt)
+          if [ -f "${STATE_FILE}" ]; then
+            LAST_SHA=$(tr -d '[:space:]' < "${STATE_FILE}")
           else
             LAST_SHA=""
           fi
@@ -60,7 +65,7 @@ jobs:
           echo "date=${DATE}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "branch=${BRANCH}" >> "${GITHUB_OUTPUT}"
-          echo "Recorded last successfully built commit: ${LAST_SHA:-<empty>}"
+          echo "Recorded last successfully built commit (${SLUG}): ${LAST_SHA:-<empty>}"
           echo "Latest fxfall/ZWRT master commit: ${SHA}"
 
           if [ "${FORCE}" = "true" ]; then
@@ -78,19 +83,6 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.should_build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: zte
-            subtarget: zx279133
-            slug: zx279133
-          - target: zte
-            subtarget: zx279132
-            slug: zx279132
-          - target: zx279128
-            subtarget: generic
-            slug: zx279128s
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -154,7 +146,7 @@ jobs:
           fi
 
       - name: Apply zx279128 WED header compatibility patch
-        if: matrix.target == 'zx279128'
+        if: inputs.target == 'zx279128'
         working-directory: zwrt
         run: |
           set -euo pipefail
@@ -175,9 +167,9 @@ jobs:
           path: |
             zwrt/.ccache
             zwrt/dl
-          key: zwrt-${{ matrix.slug }}-ccache-${{ github.run_id }}
+          key: zwrt-${{ inputs.slug }}-ccache-${{ github.run_id }}
           restore-keys: |
-            zwrt-${{ matrix.slug }}-ccache-
+            zwrt-${{ inputs.slug }}-ccache-
 
       - name: Update and install feeds
         working-directory: zwrt
@@ -193,9 +185,9 @@ jobs:
       - name: Generate all-profiles config
         working-directory: zwrt
         env:
-          TARGET: ${{ matrix.target }}
-          SUBTARGET: ${{ matrix.subtarget }}
-          SLUG: ${{ matrix.slug }}
+          TARGET: ${{ inputs.target }}
+          SUBTARGET: ${{ inputs.subtarget }}
+          SLUG: ${{ inputs.slug }}
         run: |
           set -euo pipefail
           cat > .config <<EOF
@@ -246,9 +238,9 @@ jobs:
 
       - name: Collect release files
         env:
-          TARGET: ${{ matrix.target }}
-          SUBTARGET: ${{ matrix.subtarget }}
-          SLUG: ${{ matrix.slug }}
+          TARGET: ${{ inputs.target }}
+          SUBTARGET: ${{ inputs.subtarget }}
+          SLUG: ${{ inputs.slug }}
         run: |
           set -euo pipefail
           SRC="zwrt/bin/targets/${TARGET}/${SUBTARGET}"
@@ -266,7 +258,7 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zwrt-${{ matrix.slug }}
+          name: zwrt-${{ inputs.slug }}
           path: release/*
           retention-days: 1
           compression-level: 0
@@ -284,8 +276,8 @@ jobs:
       - name: Download firmware artifacts
         uses: actions/download-artifact@v4
         with:
+          name: zwrt-${{ inputs.slug }}
           path: dist
-          pattern: zwrt-*
 
       - name: Assemble release files
         run: |
@@ -301,13 +293,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.check.outputs.tag }}
-          name: "ZWRT ${{ needs.check.outputs.date }} (${{ needs.check.outputs.short_sha }})"
+          name: "ZWRT ${{ inputs.slug }} ${{ needs.check.outputs.date }} (${{ needs.check.outputs.short_sha }})"
           body: |
+            - Target: `${{ inputs.target }}/${{ inputs.subtarget }}` (`${{ inputs.slug }}`)
             - Source: `fxfall/ZWRT@master` (`${{ needs.check.outputs.sha }}`)
             - Build date: ${{ needs.check.outputs.date }} (Asia/Shanghai)
-            - Profiles: all supported ZX279133, ZX279132, and ZX279128S (ZXHN Z500) devices
-            - Optional build compatibility: includes temporary PR #807 mt7996/mac80211 6.18.67 fix when still needed
-            - Contents: per-device firmware images, initramfs images, manifests, profiles.json, metadata and SHA256SUMS
+            - Contents: firmware images, initramfs images, manifests, profiles.json, metadata and SHA256SUMS
           files: release/*
           fail_on_unmatched_files: true
           generate_release_notes: false
@@ -316,20 +307,23 @@ jobs:
         env:
           SHA: ${{ needs.check.outputs.sha }}
           BRANCH: ${{ needs.check.outputs.branch }}
+          SLUG: ${{ inputs.slug }}
         run: |
           set -euo pipefail
+          STATE_FILE="last-build-commit/${SLUG}.txt"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin "${BRANCH}"
           git checkout -B "${BRANCH}" "origin/${BRANCH}"
-          printf '%s\n' "${SHA}" > last-build-commit.txt
-          if git diff --quiet -- last-build-commit.txt; then
-            echo "last-build-commit.txt already records ${SHA}."
+          mkdir -p last-build-commit
+          printf '%s\n' "${SHA}" > "${STATE_FILE}"
+          git add "${STATE_FILE}"
+          if git diff --cached --quiet -- "${STATE_FILE}"; then
+            echo "${STATE_FILE} already records ${SHA}."
             exit 0
           fi
-          git add last-build-commit.txt
-          git commit -m "ci: record last built ZWRT commit ${SHA::12}"
-          for attempt in 1 2 3; do
+          git commit -m "ci: record last built ZWRT commit ${SHA::12} for ${SLUG}"
+          for attempt in 1 2 3 4 5; do
             git fetch origin "${BRANCH}"
             if ! git rebase "origin/${BRANCH}"; then
               git rebase --abort || true
@@ -338,10 +332,10 @@ jobs:
               continue
             fi
             if git push origin "HEAD:${BRANCH}"; then
-              echo "Recorded ${SHA} in last-build-commit.txt."
+              echo "Recorded ${SHA} in ${STATE_FILE}."
               exit 0
             fi
             echo "Push failed (attempt ${attempt}); retrying..."
-            sleep 5
+            sleep $((attempt * 3))
           done
           exit 1
