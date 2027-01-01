@@ -21,7 +21,7 @@
 - 每个目标使用 `CONFIG_TARGET_MULTI_PROFILE=y` + `CONFIG_TARGET_ALL_PROFILES=y`，并根据每个设备自己的软件包集合生成独立的 rootfs，避免不同型号的固件混入其他型号的插件。
 - 配置固定使用 `firewall4`（nftables），避免全型号集合同时选中旧版 `firewall`（iptables）导致依赖冲突。
 - 编译前会检查仓库内的 `patches/pr807-mt76-mt7996-backports-6.18.patch`：上游还未合并对应修复时自动应用以解决 mt7996 与 mac80211 6.18.67 的编译兼容问题，上游已包含该修复时自动跳过。
-- `zx279128` 编译前会将上游 `zte` 目标已有的 `282-net-mediatek-wed-generic-provider-caps.patch` 复制到 `zx279128` 的 patches 目录：mt76 的 Direct-WFDMA 改动需要新版 WED 头文件声明，上游尚未给 `zx279128` 携带该补丁时自动补齐，已有则跳过。
+- `zx279128` 编译前会把仓库内的 `patches/zx279128-wed-provider-caps.patch` 放到 `zx279128` 的 patches 目录（上游目标已有该补丁时跳过）：mt76 的 Direct-WFDMA 改动需要新版 WED 头文件声明，补丁中的无 WED 分支使用 static inline 空实现，避免宏丢弃参数导致 mt76 `dma.c` 报 unused-variable 编译错误。上游合并对应修复后该步骤会自动跳过。
 - 编译成功后发布该目标独立的 Release，包含固件、initramfs、manifest、`profiles.json` 以及校验文件 `SHA256SUMS`。只有该目标的 Release 发布成功后才会更新它自己的状态文件；失败时不会更新，下一次运行会重试。
 
 > 旧的全局 `last-build-commit.txt` 已废弃，迁移为按目标拆分的 `last-build-commit/<slug>.txt`。

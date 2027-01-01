@@ -151,14 +151,13 @@ jobs:
         run: |
           set -euo pipefail
           DST=target/linux/zx279128/patches-7.3/282-net-mediatek-wed-generic-provider-caps.patch
-          SRC=target/linux/zte/patches-7.3/282-net-mediatek-wed-generic-provider-caps.patch
+          SRC="$GITHUB_WORKSPACE/patches/zx279128-wed-provider-caps.patch"
           if [ -f "$DST" ]; then
             echo "zx279128 already carries the WED generic provider capability patch."
-          elif [ -f "$SRC" ]; then
-            cp "$SRC" "$DST"
-            echo "Copied upstream zte WED generic provider capability patch into zx279128 patches."
           else
-            echo "::warning::Upstream WED provider patch is missing; zx279128 may fail mt76 WED symbol checks."
+            test -f "$SRC"
+            cp "$SRC" "$DST"
+            echo "Copied WED provider capability patch with inline stubs into zx279128 patches."
           fi
 
       - name: Restore ccache and dl cache
