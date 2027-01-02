@@ -2,10 +2,10 @@ name: Build ZWRT Firmware (zx279132)
 
 on:
   schedule:
-    # 08:00 Asia/Shanghai = 00:00 UTC
-    - cron: "0 0 * * *"
-    # 08:30 Asia/Shanghai fallback in case GitHub drops/delays the top-of-hour schedule
-    - cron: "30 0 * * *"
+    # 08:17 Asia/Shanghai = 00:17 UTC (avoid top-of-hour load)
+    - cron: "17 0 * * *"
+    # 08:47 Asia/Shanghai fallback in case GitHub drops/delays the first schedule
+    - cron: "47 0 * * *"
   workflow_dispatch:
     inputs:
       force:
