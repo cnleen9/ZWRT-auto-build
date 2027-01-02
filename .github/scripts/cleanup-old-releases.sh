@@ -2,42 +2,30 @@
 set -euo pipefail
 
 REPO="${GH_REPO:-${GITHUB_REPOSITORY:?GH_REPO or GITHUB_REPOSITORY is required}}"
-STATE_DIR="${STATE_DIR:-last-build-commit}"
+KEEP_DAYS="${KEEP_DAYS:-3}"
 KEEP_TAG="${KEEP_TAG:-}"
 
+if ! [[ "${KEEP_DAYS}" =~ ^[0-9]+$ ]] || [ "${KEEP_DAYS}" -lt 1 ]; then
+  echo "::error::KEEP_DAYS must be a positive integer"
+  exit 1
+fi
+
+cutoff=$(date -u -d "${KEEP_DAYS} days ago" +%s)
 releases_json=$(gh release list --repo "${REPO}" --limit 100 --json tagName,createdAt)
 
-declare -A keep=()
-if [ -d "${STATE_DIR}" ]; then
-  for state_file in "${STATE_DIR}"/*.txt; do
-    [ -f "${state_file}" ] || continue
-    slug=$(basename "${state_file}" .txt)
-    latest=$(jq -r --arg prefix "zwrt-${slug}-" '
-      [.[] | select(.tagName | startswith($prefix))]
-      | sort_by(.createdAt)
-      | reverse
-      | .[0].tagName // empty
-    ' <<< "${releases_json}")
-    if [ -n "${latest}" ]; then
-      keep["${latest}"]=1
-    fi
-  done
-fi
-if [ -n "${KEEP_TAG}" ]; then
-  keep["${KEEP_TAG}"]=1
-fi
-
 deleted=0
-while IFS= read -r tag; do
-  [ -z "${tag}" ] && continue
-  if [ -z "${keep[${tag}]:-}" ]; then
-    echo "Deleting old release ${tag}"
+while IFS=$'\t' read -r tag created_at; do
+  [ -z "${tag:-}" ] && continue
+  [ -n "${KEEP_TAG}" ] && [ "${tag}" = "${KEEP_TAG}" ] && continue
+  created_ts=$(date -u -d "${created_at}" +%s)
+  if (( created_ts < cutoff )); then
+    echo "Deleting release ${tag} (created ${created_at}, older than ${KEEP_DAYS} days)"
     if gh release delete "${tag}" --repo "${REPO}" --yes --cleanup-tag; then
       deleted=$((deleted + 1))
     else
       echo "::warning::Failed to delete release ${tag}"
     fi
   fi
-done < <(jq -r '.[].tagName' <<< "${releases_json}")
+done < <(jq -r '.[] | [.tagName, .createdAt] | @tsv' <<< "${releases_json}")
 
-echo "Kept ${#keep[@]} release(s); deleted ${deleted} old release(s)."
+echo "Deleted ${deleted} release(s) older than ${KEEP_DAYS} days."
