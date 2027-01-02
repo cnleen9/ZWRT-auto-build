@@ -14,7 +14,7 @@
 
 每个工作流独立运行、独立记录状态、独立发布 Release：某个目标编译失败不会影响另外两个目标，也可以单独重跑失败的目标。
 
-- 每天北京时间 **08:00**（UTC 00:00）运行，并增加 **08:30** 兜底定时以防整点任务被 GitHub 丢弃；同一个工作流内部的两次触发通过 concurrency 串行执行，先成功的运行会更新状态文件，后一次触发检查到记录一致就自动跳过。
+- 每天北京时间 **08:17**（UTC 00:17）运行，并增加 **08:47** 兜底定时以避开 GitHub 整点调度高峰；同一个工作流内部的两次触发通过 concurrency 串行执行，先成功的运行会更新状态文件，后一次触发检查到记录一致就自动跳过。GitHub Actions 的 `schedule` 事件存在延迟、丢失甚至连续不触发的情况，建议配合外部定时调用 `workflow_dispatch` 兜底（见下文“外部定时触发”）。
 - 每次运行先读取对应目标的 `last-build-commit/<slug>.txt`，再查询 `fxfall/ZWRT` 的 `master` 最新 commit：
   - 两者一致：跳过编译。
   - 两者不一致：拉取最新 commit 并编译；该目标编译并发布 Release 成功后，只把该目标的 commit id 写回自己的状态文件并提交。
@@ -37,6 +37,15 @@
 
 - 使用 `actions/cache` 缓存 `zwrt/.ccache` 与 `zwrt/dl`，按目标 `slug` 分别保存，后续增量编译更快。
 - 只需要仓库自带的 `GITHUB_TOKEN`，不需要额外配置 Secrets；工作流已声明 `contents: write` 权限用于创建 Release 和更新状态文件。
+
+## 外部定时触发
+
+GitHub Actions 的 `schedule` 事件存在延迟、丢失甚至连续不触发的情况（仓库内实测添加每 5 分钟探针工作流后也没有任何 `schedule` run）。可用外部定时任务调用 `workflow_dispatch` 兜底：
+
+- Windows：用任务计划程序每天北京时间 08:17、08:47 执行 `scripts/trigger-ci.ps1`。脚本会从 `GITHUB_TOKEN` 环境变量或本机 `git credential fill` 读取 token，然后触发三个目标工作流。
+- Linux / fnos：在 crontab 中配置（按系统时区换算，UTC 00:17 = 北京时间 08:17）执行 `scripts/trigger-ci.sh`，并提前通过环境变量或受保护的 env 文件提供 `GITHUB_TOKEN`。
+
+工作流仍保留 `schedule` 触发，外部触发只是兜底；重复触发时 `last-build-commit/<slug>.txt` 会避免重复编译。
 
 ## 修改编译内容
 
