@@ -1,0 +1,22 @@
+name: Schedule Trigger
+
+on:
+  schedule:
+    # Off-peak UTC hours, irregular minutes (Asia/Shanghai 11:17)
+    - cron: "17 3 * * *"
+    # Asia/Shanghai 12:41
+    - cron: "41 4 * * *"
+    # Asia/Shanghai 14:07
+    - cron: "07 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Heartbeat
+        run: |
+          echo "event=${GITHUB_EVENT_NAME} schedule=${GITHUB_EVENT_SCHEDULE:-none}"
+          echo "triggered_at=$(date -u +%FT%TZ)"

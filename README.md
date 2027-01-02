@@ -14,7 +14,7 @@
 
 每个工作流独立运行、独立记录状态、独立发布 Release：某个目标编译失败不会影响另外两个目标，也可以单独重跑失败的目标。
 
-- 每天北京时间 **08:17**（UTC 00:17）运行，并增加 **08:47** 兜底定时以避开 GitHub 整点调度高峰；同一个工作流内部的两次触发通过 concurrency 串行执行，先成功的运行会更新状态文件，后一次触发检查到记录一致就自动跳过。GitHub Actions 的 `schedule` 事件存在延迟、丢失甚至连续不触发的情况，建议配合外部定时调用 `workflow_dispatch` 兜底（见下文“外部定时触发”）。
+- 由轻量的 `Schedule Trigger` 工作流统一负责定时触发：每天北京时间 **11:17、12:41、14:07**（UTC 03:17、04:41、06:07）各尝试一次，均为非整点且避开 UTC 00 点前后的调度高峰。每次触发完成后通过 `workflow_run` 级联三个目标工作流；同一天后面的尝试在检查到状态文件已更新后会自动跳过，既提高定时触发的命中率，也不会重复编译。GitHub Actions 的 `schedule` 事件存在延迟、丢失甚至连续不触发的情况，建议配合外部定时调用 `workflow_dispatch` 兜底（见下文“外部定时触发”）。
 - 每次运行先读取对应目标的 `last-build-commit/<slug>.txt`，再查询 `fxfall/ZWRT` 的 `master` 最新 commit：
   - 两者一致：跳过编译。
   - 两者不一致：拉取最新 commit 并编译；该目标编译并发布 Release 成功后，只把该目标的 commit id 写回自己的状态文件并提交。
@@ -22,7 +22,7 @@
 - 配置固定使用 `firewall4`（nftables），避免全型号集合同时选中旧版 `firewall`（iptables）导致依赖冲突。
 - 编译前会检查仓库内的 `patches/pr807-mt76-mt7996-backports-6.18.patch`：上游还未合并对应修复时自动应用以解决 mt7996 与 mac80211 6.18.67 的编译兼容问题，上游已包含该修复时自动跳过。
 - `zx279128` 编译前会把仓库内的 `patches/zx279128-wed-provider-caps.patch` 放到 `zx279128` 的 patches 目录（上游目标已有该补丁时跳过）：mt76 的 Direct-WFDMA 改动需要新版 WED 头文件声明，补丁中的无 WED 分支使用 static inline 空实现，避免宏丢弃参数导致 mt76 `dma.c` 报 unused-variable 编译错误。上游合并对应修复后该步骤会自动跳过。
-- 编译成功后发布该目标独立的 Release，包含固件、initramfs、manifest、`profiles.json`、`Config-*.txt`、`build-info.txt` 以及校验文件 `SHA256SUMS`。Release 先创建为 draft，上传后逐文件核对 GitHub 侧的 SHA256 摘要，全部一致才发布；发布成功后清理该目标旧 Release。只有该目标的 Release 发布成功后才会更新它自己的状态文件；失败时不会更新，下一次运行会重试。
+- 编译成功后发布该目标独立的 Release，包含固件、initramfs、manifest、`profiles.json`、`Config-*.txt`、`build-info.txt` 以及校验文件 `SHA256SUMS`。Release 先创建为 draft，上传后逐文件核对 GitHub 侧的 SHA256 摘要，全部一致才发布。仓库只保留最近 **3 天**创建的 Release：发布成功后会自动清理超过 3 天的 Release 及对应 tag，另外每天北京时间 **12:53、15:29** 由 `Clean Up Old Releases` 工作流再定时清理一次，即使上游长时间没有新提交也不会堆积旧 Release。只有该目标的 Release 发布成功后才会更新它自己的状态文件；失败时不会更新，下一次运行会重试。
 - 编译目录放在 `/mnt/build_wrt`；使用 runner 自带 Go，关闭 host Python PGO，并统一使用宿主 LLVM 作为 BPF 工具链，减少无关的宿主工具编译时间。
 - 每次编译会收集并上传 `build-reports` artifact（保留 7 天），包含构建时间日志、ccache 统计、宿主编译环境、配置文件和依赖信息。
 
@@ -45,10 +45,10 @@
 
 GitHub Actions 的 `schedule` 事件存在延迟、丢失甚至连续不触发的情况（仓库内实测添加每 5 分钟探针工作流后也没有任何 `schedule` run）。可用外部定时任务调用 `workflow_dispatch` 兜底：
 
-- Windows：用任务计划程序每天北京时间 08:17、08:47 执行 `scripts/trigger-ci.ps1`。脚本会从 `GITHUB_TOKEN` 环境变量或本机 `git credential fill` 读取 token，然后触发三个目标工作流。
-- Linux / fnos：在 crontab 中配置（按系统时区换算，UTC 00:17 = 北京时间 08:17）执行 `scripts/trigger-ci.sh`，并提前通过环境变量或受保护的 env 文件提供 `GITHUB_TOKEN`。
+- Windows：用任务计划程序每天北京时间 11:17、12:41、14:07 执行 `scripts/trigger-ci.ps1`。脚本会从 `GITHUB_TOKEN` 环境变量或本机 `git credential fill` 读取 token，然后触发三个目标工作流。
+- Linux / fnos：在 crontab 中配置（按系统时区换算，UTC 03:17 / 04:41 / 06:07 = 北京时间 11:17 / 12:41 / 14:07）执行 `scripts/trigger-ci.sh`，并提前通过环境变量或受保护的 env 文件提供 `GITHUB_TOKEN`。
 
-工作流仍保留 `schedule` 触发，外部触发只是兜底；重复触发时 `last-build-commit/<slug>.txt` 会避免重复编译。
+工作流仍保留 `schedule` 触发，外部触发只是兜底；重复触发时 `last-build-commit/<slug>.txt` 会避免重复编译。也可以在 Actions 页面手动运行 `Schedule Trigger`，它完成后同样会级联三个目标工作流。
 
 ## 修改编译内容
 
