@@ -482,12 +482,12 @@ jobs:
           echo "::error::发布失败 $RELEASE_TAG"
           exit 1
 
-      - name: Prune releases older than 3 days
+      - name: Keep latest release per target (3 total)
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          KEEP_DAYS: "3"
+          STATE_DIR: last-build-commit
           KEEP_TAG: ${{ needs.check.outputs.tag }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/cleanup-old-releases.sh"
 

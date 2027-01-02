@@ -22,7 +22,7 @@
 - 配置固定使用 `firewall4`（nftables），避免全型号集合同时选中旧版 `firewall`（iptables）导致依赖冲突。
 - 编译前会检查仓库内的 `patches/pr807-mt76-mt7996-backports-6.18.patch`：上游还未合并对应修复时自动应用以解决 mt7996 与 mac80211 6.18.67 的编译兼容问题，上游已包含该修复时自动跳过。
 - `zx279128` 编译前会把仓库内的 `patches/zx279128-wed-provider-caps.patch` 放到 `zx279128` 的 patches 目录（上游目标已有该补丁时跳过）：mt76 的 Direct-WFDMA 改动需要新版 WED 头文件声明，补丁中的无 WED 分支使用 static inline 空实现，避免宏丢弃参数导致 mt76 `dma.c` 报 unused-variable 编译错误。上游合并对应修复后该步骤会自动跳过。
-- 编译成功后发布该目标独立的 Release，包含固件、initramfs、manifest、`profiles.json`、`Config-*.txt`、`build-info.txt` 以及校验文件 `SHA256SUMS`。Release 先创建为 draft，上传后逐文件核对 GitHub 侧的 SHA256 摘要，全部一致才发布。仓库只保留最近 **3 天**创建的 Release：发布成功后会自动清理超过 3 天的 Release 及对应 tag，另外每天北京时间 **12:53、15:29** 由 `Clean Up Old Releases` 工作流再定时清理一次，即使上游长时间没有新提交也不会堆积旧 Release。只有该目标的 Release 发布成功后才会更新它自己的状态文件；失败时不会更新，下一次运行会重试。
+- 编译成功后发布该目标独立的 Release，包含固件、initramfs、manifest、`profiles.json`、`Config-*.txt`、`build-info.txt` 以及校验文件 `SHA256SUMS`。Release 先创建为 draft，上传后逐文件核对 GitHub 侧的 SHA256 摘要，全部一致才发布。仓库保持最新 3 条 Release（三个目标各保留最新 1 条）：只有某个目标有新提交并成功发布新 Release 后，才清理其他更早的旧 Release 及 tag；上游没有新提交时不编译，也不删除任何旧 Release。只有该目标的 Release 发布成功后才会更新它自己的状态文件；失败时不会更新，下一次运行会重试。
 - 编译目录放在 `/mnt/build_wrt`；使用 runner 自带 Go，关闭 host Python PGO，并统一使用宿主 LLVM 作为 BPF 工具链，减少无关的宿主工具编译时间。
 - 每次编译会收集并上传 `build-reports` artifact（保留 7 天），包含构建时间日志、ccache 统计、宿主编译环境、配置文件和依赖信息。
 
