@@ -51,7 +51,8 @@ jobs:
           SHA=$(gh api repos/fxfall/ZWRT/commits/master --jq .sha)
           SHORT_SHA=${SHA::12}
           DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
-          TAG="zwrt-${SLUG}-${DATE}-${SHORT_SHA}"
+          DATETIME=$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)
+          TAG="zwrt-${SLUG}-${DATETIME}-${SHORT_SHA}"
           BRANCH=$(gh repo view "${GITHUB_REPOSITORY}" --json defaultBranchRef --jq .defaultBranchRef.name)
           STATE_FILE="last-build-commit/${SLUG}.txt"
 

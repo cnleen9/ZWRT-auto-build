@@ -8,9 +8,9 @@
 
 | 工作流 | 目标 | 状态文件 | Release 标签 |
 | --- | --- | --- | --- |
-| `Build ZWRT Firmware (zx279133)` | `zte/zx279133`（全部设备，含 `-nowifi` 变体） | `last-build-commit/zx279133.txt` | `zwrt-zx279133-<日期>-<12位commit>` |
-| `Build ZWRT Firmware (zx279132)` | `zte/zx279132`（全部设备，含 `-nowifi` 变体） | `last-build-commit/zx279132.txt` | `zwrt-zx279132-<日期>-<12位commit>` |
-| `Build ZWRT Firmware (zx279128s)` | `zx279128/generic`（ZXHN Z500） | `last-build-commit/zx279128s.txt` | `zwrt-zx279128s-<日期>-<12位commit>` |
+| `Build ZWRT Firmware (zx279133)` | `zte/zx279133`（全部设备，含 `-nowifi` 变体） | `last-build-commit/zx279133.txt` | `zwrt-zx279133-<日期-时间>-<12位commit>` |
+| `Build ZWRT Firmware (zx279132)` | `zte/zx279132`（全部设备，含 `-nowifi` 变体） | `last-build-commit/zx279132.txt` | `zwrt-zx279132-<日期-时间>-<12位commit>` |
+| `Build ZWRT Firmware (zx279128s)` | `zx279128/generic`（ZXHN Z500） | `last-build-commit/zx279128s.txt` | `zwrt-zx279128s-<日期-时间>-<12位commit>` |
 
 每个工作流独立运行、独立记录状态、独立发布 Release：某个目标编译失败不会影响另外两个目标，也可以单独重跑失败的目标。
 
